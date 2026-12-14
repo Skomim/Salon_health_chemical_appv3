@@ -77,8 +77,8 @@ export default defineConfig(() => {
 
           const allFiles = walkFiles(distDir, distDir).filter((rel) => {
             if (rel === 'sw.js') return false;
-            // Exclude any non-app attachments or local research data if present
             if (rel.startsWith('assets/aistudio/')) return false;
+            if (rel === 'bundled-kit/salon-verified-kit.zip') return true;
             if (rel.endsWith('.sqlite') || rel.endsWith('.zip')) return false;
             return /\.(html|js|css|wasm|webmanifest|svg|png|ico)$/i.test(rel);
           });

@@ -116,6 +116,49 @@ function escapeXmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+const ALLOWED_STYLE_PROPS = new Set([
+  'fill',
+  'fill-opacity',
+  'fill-rule',
+  'stroke',
+  'stroke-width',
+  'stroke-opacity',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-miterlimit',
+  'stroke-dasharray',
+  'opacity',
+  'clip-rule',
+]);
+
+const SAFE_STYLE_VALUE_RE =
+  /^(none|currentcolor|transparent|#[0-9a-f]{3,8}|[a-z]{3,20}|-?\d+(?:\.\d+)?(?:px|pt|%)?|nonzero|evenodd|butt|round|square|miter|bevel|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i;
+
+function sanitizeSvgStyleAttr(rawStyle: string, filename: string): string {
+  if (hasExternalUrlReference(rawStyle) || /expression|javascript:|@import|behavior/i.test(rawStyle)) {
+    throw new Error(`Icon ${filename} contains blocked CSS in style attribute.`);
+  }
+  const declarations = rawStyle
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const safeParts: string[] = [];
+  for (const decl of declarations) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!ALLOWED_STYLE_PROPS.has(prop)) {
+      throw new Error(`Icon ${filename} contains unsupported CSS property "${prop}".`);
+    }
+    if (!SAFE_STYLE_VALUE_RE.test(val)) {
+      throw new Error(`Icon ${filename} contains blocked CSS value for "${prop}".`);
+    }
+    safeParts.push(`${prop}:${val}`);
+  }
+  return safeParts.join(';');
+}
+
 /**
  * Validates and sanitizes an SVG string. Throws if the SVG contains unsafe or external constructs.
  */
@@ -177,6 +220,9 @@ export function sanitizeSvgMarkup(rawSvg: string, filename: string): string {
     const attrRegex = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
     const safeAttrs: string[] = [];
     let hasXmlns = false;
+    let hasViewBox = false;
+    let rootWidth: string | null = null;
+    let rootHeight: string | null = null;
     let attrMatch: RegExpExecArray | null;
 
     while ((attrMatch = attrRegex.exec(rawAttrs)) !== null) {
@@ -184,8 +230,16 @@ export function sanitizeSvgMarkup(rawSvg: string, filename: string): string {
       const attrLower = attrName.toLowerCase();
       const attrVal = (attrMatch[2] ?? attrMatch[3] ?? '').trim();
 
-      if (attrLower.startsWith('on') || attrLower === 'href' || attrLower === 'xlink:href' || attrLower === 'style') {
+      if (attrLower.startsWith('on') || attrLower === 'href' || attrLower === 'xlink:href') {
         throw new Error(`Icon ${filename} contains blocked attribute "${attrName}".`);
+      }
+
+      if (attrLower === 'style') {
+        const cleanStyle = sanitizeSvgStyleAttr(attrVal, filename);
+        if (cleanStyle) {
+          safeAttrs.push(`style="${escapeXmlAttr(cleanStyle)}"`);
+        }
+        continue;
       }
 
       if (attrLower === 'xmlns') {
@@ -197,13 +251,13 @@ export function sanitizeSvgMarkup(rawSvg: string, filename: string): string {
         continue;
       }
 
-      // Skip harmless editor namespace declarations like xmlns:xlink only if never referenced
-      if (attrLower.startsWith('xmlns:')) {
+      // Skip harmless editor/RDF metadata namespace declarations (xmlns:dc, xmlns:cc, xmlns:rdf, xmlns:svg)
+      if (attrLower.startsWith('xmlns:') || attrLower === 'xml:space') {
         continue;
       }
 
       if (!ALLOWED_ATTRS.has(attrLower)) {
-        // Ignore unknown benign metadata attributes like data-* or inkscape:*, but reject anything with URLs
+        // Ignore benign editor metadata attributes, but reject anything containing URLs
         if (hasExternalUrlReference(attrVal)) {
           throw new Error(`Icon ${filename} contains an external reference in "${attrName}".`);
         }
@@ -214,11 +268,28 @@ export function sanitizeSvgMarkup(rawSvg: string, filename: string): string {
         throw new Error(`Icon ${filename} contains an external reference in "${attrName}".`);
       }
 
+      if (tagLower === 'svg') {
+        if (attrLower === 'viewbox') hasViewBox = true;
+        if (attrLower === 'width') rootWidth = attrVal;
+        if (attrLower === 'height') rootHeight = attrVal;
+      }
+
       safeAttrs.push(`${attrName}="${escapeXmlAttr(attrVal)}"`);
     }
 
-    if (tagLower === 'svg' && !hasXmlns) {
-      safeAttrs.unshift('xmlns="http://www.w3.org/2000/svg"');
+    if (tagLower === 'svg') {
+      if (!hasXmlns) {
+        safeAttrs.unshift('xmlns="http://www.w3.org/2000/svg"');
+      }
+      if (
+        !hasViewBox &&
+        rootWidth &&
+        rootHeight &&
+        /^\d+(?:\.\d+)?$/.test(rootWidth) &&
+        /^\d+(?:\.\d+)?$/.test(rootHeight)
+      ) {
+        safeAttrs.push(`viewBox="0 0 ${rootWidth} ${rootHeight}"`);
+      }
     }
 
     const attrsStr = safeAttrs.length > 0 ? ' ' + safeAttrs.join(' ') : '';

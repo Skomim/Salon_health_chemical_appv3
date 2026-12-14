@@ -6,17 +6,13 @@ All queries run locally in the browser via `sql.js` (SQLite compiled to WebAssem
 
 ---
 
-## Opening the Database Kit in the Preview or Deployed App
+## Standalone Built-In Database
 
-The verified research database (`Salon-Database-Kit.zip`) is **not** bundled into public builds by default.
+The verified research database (`salon.sqlite` + the nine sanitized official GHS icons) is bundled directly into the app (`public/bundled-kit/salon-verified-kit.zip`) and pre-cached by the service worker for offline use.
 
-1. Open the app in your browser (or AI Studio preview).
-2. Click **Open database kit** (or drag and drop `Salon-Database-Kit.zip` onto the drop target).
-   - Standalone `salon.sqlite` is also accepted as a fallback (with text-only pictograms and an option to attach the full kit later).
-   - Only `salon.sqlite` and `icons/GHS01.svg`–`GHS09.svg` are read. All scripts, HTML, and extra files in the archive are ignored and never executed.
-3. The app checks the extracted SQLite SHA-256 fingerprint (`b784a70f69c89a6880dadcb822a53207e259dd107966b39e71fc35980ff03fba`), verifies the schema, runs `PRAGMA quick_check`, locks SQLite to `PRAGMA query_only = ON`, and verifies expected snapshot counts.
-4. Keep **Remember this database on this device** checked to save the verified database and sanitized GHS icons in IndexedDB for offline reuse (no search history is stored), or uncheck it for session-only use.
-5. Use **Data loaded → Remove local data** at any time to wipe the locally stored kit.
+1. Open the app in your browser (or AI Studio preview) — it launches directly into the **Search** screen with no manual upload required.
+2. On first load, the app verifies the SQLite SHA-256 fingerprint (`b784a70f69c89a6880dadcb822a53207e259dd107966b39e71fc35980ff03fba`), verifies the schema, runs `PRAGMA quick_check`, locks SQLite to `PRAGMA query_only = ON`, checks expected snapshot counts, and saves the verified dataset in IndexedDB for instant offline startup (no search history is stored).
+3. You can click **Data · 2026-12-13** in the top bar at any time to view snapshot verification details, load an alternative local `Salon-Database-Kit.zip` / `salon.sqlite` (ignoring any archive scripts or HTML), or wipe local storage via **Remove local data**.
 
 ---
 

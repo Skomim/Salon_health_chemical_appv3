@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "sync:assets": "node scripts/generate-pwa-icons.mjs",
-    "build": "node scripts/generate-pwa-icons.mjs && vite build",
+    "sync:assets": "node scripts/generate-pwa-icons.mjs && tsx scripts/sync-bundled-kit.mjs",
+    "build": "npm run sync:assets && vite build",
     "build:portable": "npm run build && node scripts/build-portable.mjs",
     "preview": "vite preview --port=4173",
     "test": "tsx --test tests/*.test.ts",

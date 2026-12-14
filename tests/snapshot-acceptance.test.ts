@@ -77,19 +77,52 @@ test(
         assert.equal(c.ppeChemicals, 42);
       });
 
+      await t.test('sanitizes all 9 GHS SVG icons when imported from ZIP kit', () => {
+        if (parsed.importMode === 'kit') {
+          assert.equal(Object.keys(parsed.icons).length, 9);
+          for (const iconName of APPROVED_DATASET.expectedIcons) {
+            assert.ok(parsed.icons[iconName]?.includes('<svg'), `Missing ${iconName}`);
+            assert.ok(parsed.icons[iconName]?.includes('viewBox='), `Expected viewBox on ${iconName}`);
+          }
+        }
+      });
+
       await t.test(
-        'compares returned annotation IDs against health view for every CAS including empty sets',
+        'compares exact returned annotation IDs against health view for every CAS including empty sets',
         () => {
+          const expectedIdsByCas = new Map<string, number[]>();
           const cov = adapter.getTrackedChemicalCoverage();
           assert.equal(cov.length, 50);
+
           let totalReturned = 0;
           for (const row of cov) {
+            const stmt = db.prepare('SELECT id FROM health WHERE cas=? ORDER BY id');
+            stmt.bind([row.cas]);
+            const expectedIds: number[] = [];
+            while (stmt.step()) {
+              expectedIds.push(Number(stmt.getAsObject().id));
+            }
+            stmt.free();
+            expectedIdsByCas.set(row.cas, expectedIds);
+
             const chem = adapter.getChemicalDetail(row.cas, 1, false);
             assert.ok(chem, `Expected chemical ${row.cas}`);
-            assert.equal(chem.effects.length, row.health);
-            totalReturned += chem.effects.length;
+            const actualIds = chem.effects.map((e) => e.id).sort((a, b) => a - b);
+            assert.deepEqual(actualIds, expectedIds);
+            totalReturned += actualIds.length;
           }
           assert.equal(totalReturned, 2171);
+
+          // Also verify hydrated product/search responses match exact IDs per CAS
+          const wella = adapter.searchProducts('Wella Blondor Freelights', 1, false);
+          for (const prod of wella.items) {
+            for (const ing of prod.ingredients) {
+              assert.deepEqual(
+                ing.effects.map((e) => e.id).sort((a, b) => a - b),
+                expectedIdsByCas.get(ing.cas),
+              );
+            }
+          }
         },
       );
 
@@ -97,9 +130,11 @@ test(
         'Health effect mode ("skin" and "H319") retains all non-matching findings too',
         () => {
           for (const term of ['skin', 'H319']) {
-            const res = adapter.searchHealthEffects(term, 1);
-            assert.ok(res.total > 0, `Expected matches for ${term}`);
-            const hasNonMatchingToo = res.items.some((item) =>
+            const p1 = adapter.searchHealthEffects(term, 1);
+            const p2 = adapter.searchHealthEffects(term, 2);
+            const allItems = [...p1.items, ...p2.items];
+            assert.ok(allItems.length > 0, `Expected matches for ${term}`);
+            const hasNonMatchingToo = allItems.some((item) =>
               item.effects.some(
                 (eff) =>
                   !eff.body.toLowerCase().includes(term.toLowerCase()) &&
@@ -142,7 +177,7 @@ test(
       );
 
       await t.test(
-        'Diammonium peroxydisulfate resolves to 7727-54-0 (GHS03/07/08, H334) and benzalkonium chloride returns both CAS',
+        'Diammonium peroxydisulfate resolves to 7727-54-0 (GHS03/07/08, H334, prevention, PPE, literature) and benzalkonium chloride returns both CAS',
         () => {
           const diam = adapter.searchIngredients(
             'Diammonium peroxydisulfate',
@@ -156,6 +191,16 @@ test(
           assert.ok(codes.includes('GHS07'));
           assert.ok(codes.includes('GHS08'));
           assert.ok(aps.effects.some((e) => e.body.includes('H334')));
+          assert.ok(aps.prevention.length > 0);
+          assert.ok(aps.ppe.length > 0);
+
+          const litChem = adapter.getLiteratureByScope('7727-54-0');
+          assert.ok(litChem.hits.length > 0);
+          const litCtx = adapter.getLiteratureByScope('context');
+          assert.ok(litCtx.hits.length > 0);
+
+          const exactCas = adapter.searchIngredients('7727-54-0', 1);
+          assert.equal(exactCas.items[0]?.cas, '7727-54-0');
 
           const bzk = adapter.searchIngredients('benzalkonium chloride', 1);
           const bzkCas = bzk.items.map((i) => i.cas);
@@ -165,7 +210,7 @@ test(
       );
 
       await t.test(
-        '61789-40-0 shows missing-icon state and 444-27-9 retains its chemical page with 0 products',
+        '61789-40-0 shows missing-icon state, 444-27-9 retains its chemical page with 0 products, and nonexistent query returns 0',
         () => {
           const c1 = adapter.getChemicalDetail('61789-40-0', 1, false);
           assert.ok(c1);
@@ -174,6 +219,10 @@ test(
           const c2 = adapter.getChemicalDetail('444-27-9', 1, false);
           assert.ok(c2);
           assert.equal(c2.productTotal, 0);
+
+          const noMatch = adapter.searchProducts('zzzzzxyznonexistent', 1, false);
+          assert.equal(noMatch.total, 0);
+          assert.equal(noMatch.items.length, 0);
         },
       );
 
@@ -198,6 +247,7 @@ test(
           assert.ok(detail);
           const parentCas = new Set(detail.ingredients.map((i) => i.cas));
           const seenIds = new Set<number>();
+          assert.ok(detail.relatedProducts.length > 0);
           for (const rel of detail.relatedProducts) {
             assert.notEqual(rel.id, 4);
             assert.equal(seenIds.has(rel.id), false);

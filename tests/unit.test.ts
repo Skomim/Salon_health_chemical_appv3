@@ -96,13 +96,14 @@ test('validateExternalHttpsUrl strictly allows https and blocks dangerous scheme
 
 test('sanitizeSvgMarkup preserves safe GHS SVG and blocks scripts, handlers, and external URLs', () => {
   const safeGhs = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <polygon points="50,5 95,50 50,95 5,50" fill="#ffffff" stroke="#ff0000" stroke-width="6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="70" height="70">
+  <polygon points="50,5 95,50 50,95 5,50" style="fill:#ef2f32;fill-opacity:1;fill-rule:nonzero;stroke:none"/>
   <path d="M50 30 L50 70" stroke="#000000" stroke-width="4"/>
 </svg>`;
   const sanitized = sanitizeSvgMarkup(safeGhs, 'GHS07.svg');
   assert.ok(sanitized.startsWith('<svg'));
-  assert.ok(sanitized.includes('#ff0000'));
+  assert.ok(sanitized.includes('#ef2f32'));
+  assert.ok(sanitized.includes('viewBox="0 0 70 70"'));
 
   assert.throws(() =>
     sanitizeSvgMarkup('<svg><script>alert(1)</script></svg>', 'bad.svg'),
@@ -115,6 +116,12 @@ test('sanitizeSvgMarkup preserves safe GHS SVG and blocks scripts, handlers, and
   );
   assert.throws(() =>
     sanitizeSvgMarkup('<svg><path fill="url(https://evil.example/x)"/></svg>', 'bad.svg'),
+  );
+  assert.throws(() =>
+    sanitizeSvgMarkup('<svg><path style="fill:url(https://evil.example/x)"/></svg>', 'bad.svg'),
+  );
+  assert.throws(() =>
+    sanitizeSvgMarkup('<svg><path style="background:red"/></svg>', 'bad.svg'),
   );
   assert.throws(() =>
     sanitizeSvgMarkup('<!DOCTYPE svg [<!ENTITY xxe "bad">]><svg/>', 'bad.svg'),

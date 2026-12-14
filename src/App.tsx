@@ -85,11 +85,27 @@ const SEARCH_MODES: Array<{
   },
 ];
 
+declare global {
+  interface Window {
+    __SALON_PORTABLE_KIT_B64__?: string;
+  }
+}
+
+function base64ToUint8Array(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export default function App() {
   // Dataset state
   const [datasetInfo, setDatasetInfo] = useState<DatasetInfo | null>(null);
   const [iconSvgs, setIconSvgs] = useState<Record<string, string>>({});
   const [bootstrapping, setBootstrapping] = useState(true);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [rememberOnDevice, setRememberOnDevice] = useState(true);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{
@@ -111,6 +127,7 @@ export default function App() {
   const [results, setResults] = useState<SearchResultsPayload | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [emptySubmitHint, setEmptySubmitHint] = useState(false);
 
   // Navigation stack for preserving filters & scroll positions
   const [stack, setStack] = useState<RouteFrame[]>([
@@ -127,6 +144,7 @@ export default function App() {
 
   const searchReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const currentFrame = stack[stack.length - 1];
 
   // Convert sanitized SVG strings to safe data URLs for <img> rendering
@@ -174,7 +192,6 @@ export default function App() {
           storageMessage = saveRes.error ?? null;
         }
       } else if (!params.persist && !params.alreadyPersisted) {
-        // Session-only chosen explicitly; ensure stale persisted copy is not misleading
         storageMessage = null;
       }
 
@@ -191,12 +208,63 @@ export default function App() {
         persisted,
         storageMessage,
       });
+      setBootstrapError(null);
       setImportProgress({ stage: 'Database ready', percent: 100 });
     },
     [],
   );
 
-  // Restore saved verified dataset from IndexedDB on initial load
+  // Load the bundled verified database kit shipped with the app (no user upload needed)
+  const loadBundledDataset = useCallback(async (): Promise<boolean> => {
+    // 1. Portable single-file embedded kit
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.__SALON_PORTABLE_KIT_B64__ === 'string' &&
+      window.__SALON_PORTABLE_KIT_B64__.length > 0
+    ) {
+      const bytes = base64ToUint8Array(window.__SALON_PORTABLE_KIT_B64__);
+      const parsed = await parseAndVerifyDatasetBytes(
+        bytes,
+        'Bundled Salon Database Kit',
+      );
+      await activateDataset({
+        ...parsed,
+        importedAt: new Date().toISOString(),
+        persist: false,
+      });
+      return true;
+    }
+
+    // 2. App-bundled verified kit in public/bundled-kit/salon-verified-kit.zip
+    const base = import.meta.env.BASE_URL || './';
+    const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+    const candidatePath =
+      import.meta.env.VITE_PRIVATE_KIT_PATH ||
+      `${normalizedBase}bundled-kit/salon-verified-kit.zip`;
+    const kitUrl = new URL(candidatePath, window.location.href).href;
+
+    const res = await fetch(kitUrl);
+    if (!res.ok) return false;
+
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('text/html')) return false;
+
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength < 64) return false;
+
+    const parsed = await parseAndVerifyDatasetBytes(
+      buf,
+      'Bundled Salon Database Kit',
+    );
+    await activateDataset({
+      ...parsed,
+      importedAt: new Date().toISOString(),
+      persist: true,
+    });
+    return true;
+  }, [activateDataset]);
+
+  // Auto-load saved IndexedDB dataset or bundled app kit immediately on startup
   useEffect(() => {
     let cancelled = false;
 
@@ -221,38 +289,25 @@ export default function App() {
             });
             return;
           }
-          // Saved copy is from an older release — clear it cleanly
           await clearDatasetRecord();
         } else if (!stored.ok && stored.error) {
           setRememberOnDevice(false);
         }
 
-        // Optional private workspace auto-load (disabled by default for public builds)
-        if (import.meta.env.VITE_PRIVATE_KIT_PATH) {
-          try {
-            const kitUrl = new URL(
-              import.meta.env.VITE_PRIVATE_KIT_PATH,
-              window.location.href,
-            ).href;
-            const res = await fetch(kitUrl);
-            if (res.ok && !cancelled) {
-              const buf = new Uint8Array(await res.arrayBuffer());
-              const parsed = await parseAndVerifyDatasetBytes(
-                buf,
-                'Salon-Database-Kit.zip',
-              );
-              await activateDataset({
-                ...parsed,
-                importedAt: new Date().toISOString(),
-                persist: false,
-              });
-            }
-          } catch {
-            // Silently fall back to manual local import screen
-          }
+        const loadedBundled = await loadBundledDataset();
+        if (!loadedBundled && !cancelled) {
+          setBootstrapError(
+            'Bundled database kit was not found. Open Salon-Database-Kit.zip via the Data button to load locally.',
+          );
         }
-      } catch {
-        // Leave user on clean import screen
+      } catch (err) {
+        if (!cancelled) {
+          setBootstrapError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to initialize the bundled database.',
+          );
+        }
       } finally {
         if (!cancelled) {
           setBootstrapping(false);
@@ -265,7 +320,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activateDataset]);
+  }, [activateDataset, loadBundledDataset]);
 
   // Handle selecting or dropping Salon-Database-Kit.zip / salon.sqlite
   const handleSelectKitFile = useCallback(
@@ -671,14 +726,20 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowDataModal(true)}
-              aria-label="Open local database status and import controls"
+              aria-label="Open local database status and kit controls"
               className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#D8D1C5] bg-white text-xs font-medium text-[#182026] hover:bg-[#FAF8F4] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5A5F]"
             >
               <Database
                 className="h-3.5 w-3.5 text-[#0F5A5F]"
                 aria-hidden="true"
               />
-              <span>{datasetInfo ? 'Data loaded' : 'Open kit'}</span>
+              <span>
+                {bootstrapping
+                  ? 'Loading data…'
+                  : datasetInfo
+                    ? `Data · ${datasetInfo.snapshotDate}`
+                    : 'Data'}
+              </span>
             </button>
           </div>
         </div>
@@ -703,64 +764,7 @@ export default function App() {
         id="main-content"
         className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6 py-6 sm:py-8"
       >
-        {bootstrapping ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-xl border border-[#E5E0D6] bg-white p-8 text-center text-sm text-[#4C5760]"
-          >
-            Checking local device storage for a verified database…
-          </div>
-        ) : !datasetInfo &&
-          currentFrame.view !== 'guide' &&
-          currentFrame.view !== 'about' ? (
-          <div className="mx-auto max-w-2xl space-y-6">
-            <div className="space-y-2">
-              <h1
-                className="text-2xl sm:text-3xl font-semibold text-[#182026] tracking-tight"
-                style={{ textWrap: 'balance' }}
-              >
-                {APP_CONFIG.title}
-              </h1>
-              <p className="text-sm sm:text-base text-[#4C5760] leading-relaxed">
-                Look up tracked salon product chemicals, reported health and GHS
-                hazard statements, pictograms, prevention references, and
-                products sharing the same tracked ingredients — completely
-                offline on your device.
-              </p>
-            </div>
-
-            <DataKitPanel
-              datasetInfo={null}
-              rememberOnDevice={rememberOnDevice}
-              onChangeRemember={setRememberOnDevice}
-              onSelectFile={handleSelectKitFile}
-              onRemoveLocalData={handleRemoveLocalData}
-              importing={importing}
-              importProgress={importProgress}
-              importError={importError}
-              onDismissError={() => setImportError(null)}
-            />
-
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[#4C5760]">
-              <button
-                type="button"
-                onClick={() => pushFrame({ view: 'guide', scrollY: 0 })}
-                className="min-h-[40px] text-[#0F5A5F] underline underline-offset-2 hover:text-[#0A3E42]"
-              >
-                How to read results
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => pushFrame({ view: 'about', scrollY: 0 })}
-                className="min-h-[40px] text-[#0F5A5F] underline underline-offset-2 hover:text-[#0A3E42]"
-              >
-                About scope and data sources
-              </button>
-            </div>
-          </div>
-        ) : currentFrame.view === 'guide' || currentFrame.view === 'about' ? (
+        {currentFrame.view === 'guide' || currentFrame.view === 'about' ? (
           <AboutAndGuideView
             initialSection={currentFrame.view}
             datasetInfo={datasetInfo}
@@ -839,7 +843,7 @@ export default function App() {
             </div>
           )
         ) : (
-          /* HOME & SEARCH WORKSPACE */
+          /* HOME & SEARCH WORKSPACE (always the landing page) */
           <div className="space-y-6">
             <section
               aria-label="Search salon database"
@@ -848,8 +852,17 @@ export default function App() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const trimmed = query.trim();
+                  if (!trimmed) {
+                    setEmptySubmitHint(true);
+                    searchInputRef.current?.focus();
+                    return;
+                  }
+                  setEmptySubmitHint(false);
                   setPage(1);
-                  void runSearch(mode, query, 1, personalCareOnly);
+                  if (datasetInfo) {
+                    void runSearch(mode, trimmed, 1, personalCareOnly);
+                  }
                 }}
                 className="space-y-3"
                 role="search"
@@ -868,11 +881,13 @@ export default function App() {
                       aria-hidden="true"
                     />
                     <input
+                      ref={searchInputRef}
                       id="primary-search-input"
                       type="search"
                       value={query}
                       onChange={(e) => {
                         setQuery(e.target.value);
+                        setEmptySubmitHint(false);
                         setPage(1);
                       }}
                       placeholder={activeModeConfig.placeholder}
@@ -883,7 +898,10 @@ export default function App() {
                     {query && (
                       <button
                         type="button"
-                        onClick={handleResetSearch}
+                        onClick={() => {
+                          setEmptySubmitHint(false);
+                          handleResetSearch();
+                        }}
                         aria-label="Clear search"
                         className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-md text-[#4C5760] hover:bg-[#ECE7DF] hover:text-[#182026]"
                       >
@@ -894,11 +912,19 @@ export default function App() {
 
                   <button
                     type="submit"
-                    className="min-h-[48px] px-6 py-2.5 rounded-lg bg-[#0F5A5F] text-sm font-semibold text-white hover:bg-[#0B4549] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5A5F]"
+                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-2.5 rounded-lg bg-[#0F5A5F] text-sm font-semibold text-white hover:bg-[#0B4549] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5A5F]"
                   >
-                    Search
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    <span>Search</span>
                   </button>
                 </div>
+
+                {emptySubmitHint && !query.trim() && (
+                  <p role="status" className="text-xs text-[#9A5B13]">
+                    Enter a brand, product name, ingredient, or CAS number to
+                    search.
+                  </p>
+                )}
               </form>
 
               {/* Five search mode buttons directly below the main search input */}
@@ -917,6 +943,7 @@ export default function App() {
                       aria-selected={active}
                       onClick={() => {
                         setMode(m.id);
+                        setEmptySubmitHint(false);
                         setPage(1);
                       }}
                       className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F5A5F] ${
@@ -986,6 +1013,68 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {/* Inline status while bundled DB initializes in background */}
+            {bootstrapping && !datasetInfo && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-[#E5E0D6] bg-white px-5 py-4 text-sm text-[#4C5760]"
+              >
+                Preparing verified local ingredient database…
+              </div>
+            )}
+
+            {/* Recovery bar only if bundled DB failed or user removed local data */}
+            {!bootstrapping && !datasetInfo && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#E4C79B] bg-[#FDF6EC] p-5 space-y-3"
+              >
+                <p className="text-sm font-semibold text-[#6B3F0E]">
+                  No local database is currently active.
+                </p>
+                {bootstrapError && (
+                  <p className="text-xs text-[#6B3F0E]">{bootstrapError}</p>
+                )}
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setBootstrapping(true);
+                      setBootstrapError(null);
+                      try {
+                        const ok = await loadBundledDataset();
+                        if (!ok) {
+                          setBootstrapError(
+                            'Bundled database file was not found. Use Open database kit to select a local ZIP.',
+                          );
+                        }
+                      } catch (err) {
+                        setBootstrapError(
+                          err instanceof Error
+                            ? err.message
+                            : 'Failed to reload bundled database.',
+                        );
+                      } finally {
+                        setBootstrapping(false);
+                        setImportProgress(null);
+                      }
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0F5A5F] text-sm font-medium text-white hover:bg-[#0B4549]"
+                  >
+                    Reload built-in database
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDataModal(true)}
+                    className="min-h-[44px] px-4 py-2 rounded-lg border border-[#D8D1C5] bg-white text-sm font-medium text-[#182026] hover:bg-[#FAF8F4]"
+                  >
+                    Open database kit
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Quick start examples when search box is empty */}
             {!query.trim() && datasetInfo && (

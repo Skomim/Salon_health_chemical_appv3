@@ -61,6 +61,17 @@ async function buildPortable() {
 
   const appJs = result.outputFiles[0].text;
 
+  // Optionally embed the clean verified kit so portable file:// launches ready to search
+  const bundledKitPath = path.join(
+    ROOT,
+    'public/bundled-kit/salon-verified-kit.zip',
+  );
+  const embeddedKitScript = fs.existsSync(bundledKitPath)
+    ? `<script>window.__SALON_PORTABLE_KIT_B64__ = ${JSON.stringify(
+        fs.readFileSync(bundledKitPath).toString('base64'),
+      )};</script>`
+    : '';
+
   // Escape any </script sequences inside bundled JS safely
   const safeSqlJs = sqlInlineCode.replace(/<\/script/gi, '<\\/script');
   const safeAppJs = appJs.replace(/<\/script/gi, '<\\/script');
@@ -78,6 +89,7 @@ async function buildPortable() {
   </head>
   <body>
     <div id="root"></div>
+    ${embeddedKitScript}
     <script>${safeSqlJs}</script>
     <script>
       window.__SALON_PORTABLE_INIT_SQL__ = function () {
