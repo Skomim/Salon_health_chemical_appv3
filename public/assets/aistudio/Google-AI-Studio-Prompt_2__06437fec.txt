@@ -1,0 +1,140 @@
+Build “Salon Ingredient Guide”, a working, mobile-first, standalone web app for cosmetologists. The name is a configurable working title. Implement the project now, including the UI, local data import, actual queries, tests and build instructions. Do not stop at a mockup or a design proposal.
+
+1. PURPOSE AND MAIN JOURNEY
+
+A stylist has a package in hand and a minute between appointments. They know the brand and part of the product name. Make it easy to select the exact variant, identify tracked chemicals, see all recorded health effects and hazards, inspect chemical pictograms and source-specific prevention information, and find other products sharing the same ingredients. Avoid implying that this is a complete ingredient scanner or that it determines personal safety.
+
+Design around this first interaction:
+• Enter “Wella Blondor Freelights”. Show all matching variants with enough detail to tell them apart. Never silently select the first result.
+• Choose the White Lightening Powder. Show the two tracked persulfates separately. Show all reported effects grouped by ingredient and source heading.
+• Open one ingredient to see its synonyms, pictograms, reported effects, source documents, precautions and other products.
+• Return to the same search, filters and scroll position. Choose a related product and see exactly which tracked ingredients overlap.
+
+These are acceptance examples. All displayed records, counts, chemical claims and relationships must come from the database.
+
+2. STANDALONE ARCHITECTURE
+
+Use React, TypeScript and a static bundler such as Vite. Use npm dependencies at build time. No runtime API keys, Gemini calls, model-generated health advice, remote database, login, analytics, cloud synchronization, external fonts, CDNs or mandatory backend. Do not add Firebase. Keep queries and data on the device.
+
+Primary target: a static app that runs on HTTPS or localhost, works offline after installation and first data import, and can be installed as a PWA where supported. Bundle the SQLite engine, worker, CSS, icons and fonts locally. Use a manifest with relative paths and a versioned service worker for the app shell, JS chunks, worker and local WASM. Support a subdirectory deployment. Cache only app-owned assets. App updates must not silently delete imported data. Handle preview environments without service workers or persistent storage gracefully.
+
+Also provide a portable build if feasible. Produce dist-portable/index.html with bundled scripts, styles, SQLite engine and worker code, usable by double-clicking and selecting the local data ZIP. Consider sql.js's asm.js build for this target, or embed WASM bytes and pass them to initialization without fetch. Inline worker code or use a Blob worker if supported. No service worker dependency for file://. Verify with a real file:// test before claiming support. If this fails, deliver the working static/PWA build and document a one-command local launch. Do not sacrifice the primary app to pursue the optional single file.
+
+3. IMPORT THE REAL DATABASE WITHOUT REQUIRING A BINARY CHAT ATTACHMENT
+
+The supplied file is Salon-Database-Kit.zip. Its root contains salon.sqlite, icons/GHS01.svg through GHS09.svg, methods.html, schema.sql, salon.mjs, server.mjs, test.mjs, coverage.csv and other documentation. The application must work even if the app builder cannot see the ZIP during generation. Always implement a visible local file selector and drag/drop target labeled “Open database kit”. Users will select the ZIP in the running app. If matching assets exist in the workspace, allow optional private build-time bundling. Default to local import. Do not publish the research database with a public app by default.
+
+Use fflate or equivalent to read the ZIP locally with explicit entry and decompressed-size limits. Accept an optional single parent folder. Read only salon.sqlite and the nine known icons. Ignore all scripts, HTML and other files in the ZIP. Never run archive code. Reject traversal, duplicate expected paths, encrypted files and excessive sizes. Accept salon.sqlite alone as a fallback with text-only pictograms and a way to attach the full kit. Use bundled or strictly sanitized SVGs rendered as images with alt text, never raw markup inserted into the DOM. Block external asset references.
+
+For this version accept only the verified database whose SHA-256 is
+b784a70f69c89a6880dadcb822a53207e259dd107966b39e71fc35980ff03fba
+Check the extracted SQLite bytes, not the ZIP. Use a local hash implementation if Web Crypto is unavailable. Put the approved hash and expected schema in one versioned configuration file for future releases. Verify SQLite header, required objects, quick_check and expected counts. Use PRAGMA query_only=ON and a fixed allowlist of parameterized SELECT queries. Never accept raw SQL. Only swap datasets after validation. Reject incompatible data with plain-language recovery instructions and retain any prior working data.
+
+Open SQLite in a Web Worker with sql.js or a comparable browser-compatible library. Do not import node:sqlite, the Node server or the Python builder into the browser. Port the query behavior of salon.mjs if available. Put the SQL adapter behind typed functions. Keep one connection, release prepared statements, debounce input, ignore stale responses and paginate. Fetch complete findings for each results page. Load literature and other supporting details on demand. Do not load paper.record_json or abstracts into search results.
+
+Show import progress, validated snapshot date, data status, and a “Remove local data” action. Offer “Remember this database on this device” via IndexedDB. Store only approved dataset assets, not medical or search history. Allow session-only operation. If storage is blocked, explain that reimport is needed next time. If data is absent show the import screen and instructions, never fake populated results.
+
+4. INTERFACE
+
+Use a calm, professional visual design with warm white, deep teal, ink text and restrained amber highlights. Preserve original GHS red diamonds. Use readable system fonts, spacious rows and clear headings. Avoid decorative lab imagery, crowded dashboards, health scores and unnecessary animation. Design for phones from 320 px wide, tablets and desktop.
+
+Home: put a large product search field first. Label it “Search by brand or product name”. Below it offer Product, Ingredient, Product use, Chemical function and Health effect. Explain the two uses with examples “hair bleach” and “preservative”. Add a small “How to read results” link and a data-status control. No symptom questionnaire. Default to “All reported effects” in every mode. Give every effect equal priority.
+
+Results: show exact product name, distinguishing variant, source, document title when useful, category, type, tracked ingredient count and old-formulation wording. Include an optional Personal care filter. Keep other categories accessible. Do not infer current formulation, country, manufacturer or approval. Include loading, error, no matches and reset states. Never use a green checkmark for no findings. Use “No match in this collection. Try a shorter brand name or an ingredient from the label.”
+
+Detail: use a compact header and sections in this order: tracked ingredients, all reported effects grouped by ingredient, prevention and PPE references, products sharing ingredients, sources. Provide ingredient anchors and disclosure controls. Show all tracked chemical names and their own pictograms upfront. Use an explicit missing-data label for each missing group. Render duplicate hazard sentences once with all contributors. Keep differing statements and qualifications separate. On mobile, stack results vertically. Offer a print-friendly view with snapshot date, source links and limitations.
+
+Meet WCAG 2.2 AA as a design target. Use responsive text, visible keyboard focus, semantic controls, accessible live regions, meaningful icon labels, reduced motion, and touch targets around 44 px or larger. Never convey a hazard by color alone. Test keyboard navigation, zoom, contrast and small screens.
+
+5. DATA RULES AND QUERY CONTRACT
+
+The database is intentionally limited to 50 CAS entries from Stage 1 and the product relationships retained in Stage 2. Do not load the full original export, crawl the web or expand chemical coverage. Use the exact schema appended below.
+
+Product search: normalize with Unicode NFKD, lowercase, extract ASCII alphanumeric sequences and join with spaces. Use product.norm. Match each token as a substring in any order with bound instr() arguments. Prefer exact normalized text, then prefix, then shorter names and ID. Accept up to 16 tokens and 160 normalized characters. Reject empty input. Return 30 results per page. Do not merge records by normalized name. Product IDs identify source-specific records only within this snapshot.
+
+Ingredient search: search chemical.cas, chemical.name and alias.norm. Preserve hyphenated CAS strings in display and exact identity joins. Match a full CAS exactly when entered. Require exact normalized matching for origin “Depositor-Supplied Synonyms”. Show the matched term and its origin with candidate names. Group by CAS, never by display name. Both benzalkonium chloride identifiers must be separately selectable. Synonyms resolve to existing CAS keys. Never create new ingredient links from similar text.
+
+Product use: apply the product token logic to product.context, derived from category, family and product_type. Return product records.
+Chemical function: search the functions view by case-insensitive substring of function. Return matching chemical candidates with contributor and reported function, then use membership for associated products. A reported application of a chemical is not evidence of its role in a specific product. Say so directly.
+
+Health effect search (mode effect): accept a nonempty trimmed phrase or code up to 160 characters. Bind the same term three times and the page offset last.
+SELECT DISTINCT cas,name FROM health_effects
+WHERE instr(lower(body),lower(?)) OR instr(lower(heading),lower(?)) OR instr(lower(stage1_concern),lower(?))
+ORDER BY name,cas LIMIT 30 OFFSET ?;
+Show the matching passage and source. Offer linked products through membership. A match selects chemicals only. Never restrict their returned findings to the matched term.
+
+For every search mode, reverse lookup and related list, page the parent results first. For each product fetch SELECT * FROM product_health_effects WHERE product_id=? ORDER BY cas,kind,heading,id. For each chemical fetch SELECT * FROM health_effects WHERE cas=? ORDER BY kind,heading,id. Cache by CAS within a page. Return ingredients with cas, name, stage1_concern, evidence, pubchem_url and effects containing every non-null annotation id and all its fields. Show the review note once per CAS with its references. Show headings and counts on each result with an accessible inline control to read all statements. Detail and print must include all groups. Never cap, rank by disease, or filter out other findings. For null id show “No health or hazard annotations recorded for this ingredient.” Counts represent records, not distinct diseases or risk.
+
+Product selection: join membership to chemical by cas and filter by product_id. Load pictograms, health, prevention, functions, references and occurrence rows separately. Avoid multiplying rows through large joins. Keep tracked ingredients even where a child table is empty. Use occurrence.source_row for provenance. Flag differing nonblank raw_cas and curated cas for review. Never convert raw composition text to a dose or percentage.
+
+Related products: use exactly this logic or an equivalent parameterized query.
+WITH overlap AS (
+ SELECT b.product_id, COUNT(*) shared_count, GROUP_CONCAT(b.cas, '|') shared_cas
+ FROM membership a JOIN membership b ON b.cas=a.cas
+ WHERE a.product_id=? AND b.product_id<>a.product_id GROUP BY b.product_id
+)
+SELECT p.id,p.name,p.source,p.family,p.product_type,o.shared_count,o.shared_cas
+FROM overlap o JOIN product p ON p.id=o.product_id
+ORDER BY o.shared_count DESC,p.name,p.id LIMIT 30 OFFSET ?;
+Resolve each shared CAS to a visible name. Label the list “Other products with shared tracked ingredients”. Never label them safe alternatives. This is shared identity, not structural similarity. For ingredient searches return all matching product records through the reverse membership link.
+
+6. HEALTH INFORMATION AND PROVENANCE
+
+Always show: “Only tracked ingredients reported in this source are shown. Formulas can change. Check the current label and safety data sheet.” Keep the current source and formulation visible. Absence of a chemical or statement cannot establish personal safety.
+
+Use chemical.stage1_concern as the original review note. Preserve chemical.evidence and link through support to citation. Explain A = clinical evidence in beauty work, sometimes for a family or formulation, B = occupational asthma hazard or other workplace evidence, C = irritation, D = contact allergy, E = exposure record, F = other systemic concern. They are categories, not a severity scale.
+
+Use health.kind and heading to separate GHS hazard statements from exposure routes and other health text. Separate physical and environmental hazards from health outcomes where explicitly identified. Preserve uncertain classifications under their original heading. Keep each source sentence intact. Distinguish respiratory irritation from sensitization. Do not infer disease or causality from keywords, icons, publication titles or search hit counts. Never generate a safe/unsafe rating, prescribe treatment or provide individualized medical advice.
+
+Use pictograms by CAS with asset, code and label. Group by chemical and code. An icon may describe a different concentration or chemical form from the product. Do not assign ingredient icons as an official product classification. Missing icons must read “No pictogram available in this dataset.”
+
+Show prevention.kind='prevention' under source-specific prevention. Put kind='ppe' under a separately expandable “PPE source references — professional review needed”. Some material concerns emergencies, industrial work or historical practices. Cite the contributor and source. Never turn these quotations into automatic PPE instructions or respirator selection. Refer users to the current product SDS sections 2 and 8 and qualified workplace guidance. Never imply PPE alone makes exposure safe.
+
+Cite the relevant PubChem record and contributor for every displayed annotation. Link literature through hit.scope = selected CAS and paper.pmid = hit.pmid. Show title, journal, date, match basis, review flag and PubMed link. Scope “context” belongs only in general reading. Search matches are research leads, not findings. Do not publish stored abstracts by default. Handle database strings as plain text. Validate external HTTPS links, open only on deliberate clicks and use noreferrer. Include an About page explaining scope, source rights, review status and missing information.
+
+7. TEST AND DELIVER
+
+Provide npm scripts for dev, build, test and preview. Include small unit tests and browser acceptance tests. Do not substitute mock records in production. If the actual database is unavailable during generation, implement an import-based test harness and mark those checks pending. Never claim tests ran without results.
+
+Expected snapshot checks after import:
+• Check 2,171 non-null annotation IDs across 49 CAS (748 health and 1,423 GHS). Compare returned IDs against health by CAS, including empty sets. Search “skin” and “H319” in Health effect mode and verify nonmatching findings remain available too.
+• 50 chemical rows, 13,109 product records, 12,898 distinct exact product names, 20,751 membership pairs, 28,990 occurrence rows and 1,135 papers.
+• 48 CAS entries have pictograms and 42 have dedicated PPE records. No claims of complete coverage.
+• “Wella Blondor Freelights” shows multiple records. ID 4, White Lightening Powder, has 7727-54-0 and 7727-21-1. ID 80 has 7722-84-1. Keep their hazards separate.
+• “Diammonium peroxydisulfate” resolves to ammonium persulfate 7727-54-0. It has GHS03, GHS07 and GHS08 and reported H334. Benzalkonium chloride returns both 8001-54-5 and 63449-41-2.
+• 61789-40-0 shows the ingredient and the missing-icon state. 444-27-9 has no linked products but retains its chemical page.
+• Product use “hair bleach” and chemical function “preservative” return different result types.
+• A related product must share a listed CAS and cannot equal the selected record. No duplicate product IDs in a page.
+• Test invalid ZIPs, incompatible databases, no matches, clearing local data, storage failure, keyboard use, offline reload, direct file operation if claimed and external-link privacy. Verify zero third-party network requests during ordinary searches.
+
+Finish with the implemented files, a concise README, a build and export checklist, the actual test results, and clear limitations. Include exact instructions for opening the kit in the preview, installing the PWA and operating offline. For public release flag database licensing, clinical content and current formulation review. Do not deploy or publish automatically.
+
+APPENDIX — EXACT SQLITE SCHEMA
+CREATE TABLE chemical(cas TEXT PRIMARY KEY,name TEXT,alias TEXT,stage1_concern TEXT,evidence TEXT,record_id TEXT,pubchem_title TEXT,pubchem_url TEXT,data_url TEXT,agency_urls TEXT);
+CREATE TABLE citation(id INTEGER PRIMARY KEY,title TEXT,url TEXT);
+CREATE TABLE support(cas TEXT REFERENCES chemical,id INTEGER REFERENCES citation,PRIMARY KEY(cas,id));
+CREATE TABLE alias(cas TEXT REFERENCES chemical,term TEXT,norm TEXT,origin TEXT,PRIMARY KEY(cas,term,origin));
+CREATE TABLE product(id INTEGER PRIMARY KEY,source TEXT,title TEXT,subtitle TEXT,name TEXT,kind TEXT,category TEXT,family TEXT,product_type TEXT,classification TEXT,norm TEXT,context TEXT);
+CREATE TABLE occurrence(source_row INTEGER PRIMARY KEY,product_id INTEGER REFERENCES product,cas TEXT REFERENCES chemical,method TEXT,raw_name TEXT,raw_cas TEXT,dtxsid TEXT,curated_name TEXT,provisional TEXT,min_raw TEXT,max_raw TEXT,central_raw TEXT);
+CREATE TABLE membership(product_id INTEGER REFERENCES product,cas TEXT REFERENCES chemical,records INTEGER,PRIMARY KEY(product_id,cas));
+CREATE TABLE annotation(id INTEGER PRIMARY KEY,cas TEXT REFERENCES chemical,kind TEXT,heading TEXT,body TEXT,ref INTEGER,contributor TEXT,source_url TEXT,citation TEXT,UNIQUE(cas,kind,heading,body,ref));
+CREATE TABLE icon(cas TEXT REFERENCES chemical,code TEXT,label TEXT,asset TEXT,url TEXT,ref INTEGER,PRIMARY KEY(cas,code,ref));
+CREATE TABLE paper(pmid TEXT PRIMARY KEY,title TEXT,pub_date TEXT,journal TEXT,url TEXT,abstract_json TEXT,record_json TEXT);
+CREATE TABLE search_run(scope TEXT PRIMARY KEY,query TEXT,n INTEGER,warnings TEXT);
+CREATE TABLE hit(scope TEXT REFERENCES search_run,pmid TEXT REFERENCES paper,basis TEXT,review TEXT,PRIMARY KEY(scope,pmid));
+CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT);
+CREATE INDEX alias_norm ON alias(norm);
+CREATE INDEX pname ON product(norm);
+CREATE INDEX occ_product ON occurrence(product_id,cas);
+CREATE INDEX reverse_membership ON membership(cas,product_id);
+CREATE INDEX by_annotation ON annotation(cas,kind);
+CREATE INDEX by_kind ON annotation(kind,body);
+CREATE VIEW product_chemical AS SELECT m.product_id,p.name product_name,m.records,c.* FROM membership m JOIN product p ON p.id=m.product_id JOIN chemical c USING(cas);
+CREATE VIEW functions AS SELECT DISTINCT cas,heading,body AS function,contributor,source_url FROM annotation WHERE kind='function';
+CREATE VIEW pictograms AS SELECT DISTINCT cas,code,label,asset,url FROM icon;
+CREATE VIEW prevention AS SELECT * FROM annotation WHERE kind IN ('ppe','prevention');
+CREATE VIEW health AS SELECT * FROM annotation WHERE kind IN ('health','ghs');
+CREATE VIEW coverage AS SELECT c.cas,c.name,(SELECT count(*) FROM membership m WHERE m.cas=c.cas) products,(SELECT count(distinct code) FROM icon i WHERE i.cas=c.cas) icons,(SELECT count(*) FROM annotation a WHERE a.cas=c.cas AND kind='ppe') ppe,(SELECT count(*) FROM annotation a WHERE a.cas=c.cas AND kind='prevention') prevention,(SELECT count(*) FROM annotation a WHERE a.cas=c.cas AND kind='function') functions,(SELECT count(*) FROM health h WHERE h.cas=c.cas) health,(SELECT count(*) FROM hit WHERE scope=c.cas) papers FROM chemical c;
+
+CREATE VIEW health_effects AS SELECT c.cas,c.name,c.stage1_concern,c.evidence,c.pubchem_url,h.id,h.kind,h.heading,h.body,h.ref,h.contributor,h.source_url,h.citation FROM chemical c LEFT JOIN health h USING(cas);
+CREATE VIEW product_health_effects AS SELECT m.product_id,e.* FROM membership m JOIN health_effects e USING(cas);

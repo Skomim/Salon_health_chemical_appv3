@@ -1,0 +1,6 @@
+{
+  "name": "Salon Ingredient Guide",
+  "description": "Standalone offline-ready reference guide for cosmetologists to look up tracked product ingredients, reported health effects, GHS pictograms, prevention references, and shared-ingredient products.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

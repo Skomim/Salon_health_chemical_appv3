@@ -1,0 +1,31 @@
+{
+  "id": "./",
+  "name": "Salon Ingredient Guide",
+  "short_name": "Salon Guide",
+  "description": "Standalone offline reference guide for cosmetologists to inspect tracked product ingredients, reported health effects, GHS pictograms, prevention references, and shared-ingredient products.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#0F5A5F",
+  "icons": [
+    {
+      "src": "./pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
